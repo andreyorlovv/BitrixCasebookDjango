@@ -5,6 +5,7 @@ import re
 import requests
 from requests.exceptions import SSLError
 
+from casebook.casebook import inn_kind
 from casebook.models import BlackList
 
 
@@ -187,8 +188,43 @@ def _extract_checko_ceo(data):
     return None
 
 
+def _as_list(value):
+    """Checko отдаёт контакты то списком, то строкой через запятую (v2/entrepreneur)."""
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(',') if p.strip()]
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _extract_checko_ip_address(data):
+    """
+    У ИП нет юр. адреса — только регион и населённый пункт.
+    НасПункт бывает пустым, тогда берём наименование из ОКТМО/ОКАТО.
+    """
+    def _name(field):
+        value = data.get(field)
+        if isinstance(value, dict):
+            value = value.get('Наим')
+        return value.strip() if isinstance(value, str) else ''
+
+    region = _name('Регион')
+    settlement = _name('НасПункт') or _name('ОКТМО') or _name('ОКАТО')
+    return ', '.join(p for p in (region, settlement) if p) or None
+
+
+def _is_entrepreneur(ogrn: str = None, inn: str = None) -> bool:
+    """ИП: 12-значный ИНН или 15-значный ОГРНИП."""
+    if inn:
+        return inn_kind(inn) == 'individual'
+    return bool(ogrn) and len(ogrn.strip()) == 15
+
+
 def get_contacts_via_checko(key: str, ogrn: str = None, inn: str = None):
-    """Контакты из Checko API (v2/company). Возвращает (result, address, ceo_name)."""
+    """
+    Контакты из Checko API: v2/company для юр. лиц, v2/entrepreneur для ИП.
+    Возвращает (result, address, ceo_name); для ИП ceo_name — ФИО самого ИП.
+    """
     if os.environ.get('local_debug'):
         return _empty_result()
 
@@ -201,9 +237,12 @@ def get_contacts_via_checko(key: str, ogrn: str = None, inn: str = None):
         print("Не указан ни inn, ни ogrn для запроса к Checko")
         return _empty_result()
 
+    is_ip = _is_entrepreneur(ogrn=ogrn, inn=inn)
+    endpoint = 'entrepreneur' if is_ip else 'company'
+
     try:
         response = requests.get(
-            'https://api.checko.ru/v2/company', params=params, timeout=30
+            f'https://api.checko.ru/v2/{endpoint}', params=params, timeout=30
         )
         response.raise_for_status()
     except requests.exceptions.Timeout:
@@ -226,8 +265,8 @@ def get_contacts_via_checko(key: str, ogrn: str = None, inn: str = None):
 
     data = payload.get('data') or {}
     contacts = data.get('Контакты') or {}
-    raw_phones = contacts.get('Тел') or []
-    raw_emails = contacts.get('Емэйл') or []
+    raw_phones = _as_list(contacts.get('Тел'))
+    raw_emails = _as_list(contacts.get('Емэйл'))
 
     bl_values, bl_values_lower, email_masks = _load_blacklist()
     valid_numbers, blacklisted_numbers = _filter_numbers(raw_phones, bl_values)
@@ -239,7 +278,9 @@ def get_contacts_via_checko(key: str, ogrn: str = None, inn: str = None):
         'blacklist_numbers': blacklisted_numbers,
         'blacklist_emails': blacklisted_emails,
     }
-    print("Checko контакты -", {'numbers': result['numbers'], 'emails': result['emails']})
+    print(f"Checko ({endpoint}) контакты -", {'numbers': result['numbers'], 'emails': result['emails']})
+    if is_ip:
+        return result, _extract_checko_ip_address(data), data.get('ФИО')
     return result, _extract_checko_address(data), _extract_checko_ceo(data)
 
 
