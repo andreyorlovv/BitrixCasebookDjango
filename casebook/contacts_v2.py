@@ -328,10 +328,12 @@ def get_contacts_aggregated(export_base_key: str, checko_key: str,
         checko_key, ogrn=ogrn, inn=inn
     )
 
+    is_ip = _is_entrepreneur(ogrn=ogrn, inn=inn)
+
     merged = _merge_contact_results(eb_result, checko_result)
 
     # address/ceo_name берём из первого непустого источника (приоритет ExportBase)
     address = checko_address or eb_address
     ceo_name = checko_ceo or eb_ceo
 
-    return merged, address, ceo_name
+    return merged, address, ceo_name, is_ip

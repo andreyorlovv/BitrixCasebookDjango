@@ -315,12 +315,14 @@ def scan_enchanted_manual(self, task_id, excel):
                     if should_process:
                         # Получаем контакты с обработкой timeout
                         try:
-                            case.contacts_info, case.target.address, case.target.ceo = get_contacts_aggregated(
+                            case.contacts_info, case.target.address, case.target.ceo, is_ip = get_contacts_aggregated(
                                 ogrn=case.target.ogrn,
                                 inn=case.target.inn,
                                 export_base_key=settings.EXPORT_BASE_API_KEY,
                                 checko_key=settings.CHECKO_API_KEY
                             )
+                            if is_ip:
+                                case.target.name = f"ИП {case.target.ceo}"
                         except requests.exceptions.Timeout:
                             logger.warning(f"Timeout getting contacts for {case.number}")
                             case.contacts_info = {
